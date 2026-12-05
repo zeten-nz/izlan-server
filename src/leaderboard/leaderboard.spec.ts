@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { PrismaService } from '../prisma/prisma.service';
-import { competitionRanks, displayName, initialsOf, weekStartKey } from './leaderboard.rules';
+import { competitionRanks, initialsOf, pseudonym, publicIdentity, weekStartKey } from './leaderboard.rules';
 import { LeaderboardService } from './leaderboard.service';
 
 describe('reyting qoidalari', () => {
@@ -15,11 +15,16 @@ describe('reyting qoidalari', () => {
     assert.equal(weekStartKey('2026-12-09'), '2026-12-07');
     assert.equal(weekStartKey('2027-01-02'), '2026-12-28'); // yil chegarasi
   });
-  test('familiya faqat ruxsat bilan to‘liq', () => {
-    assert.equal(displayName('Aziz', 'Karimov', false), 'Aziz K.');
-    assert.equal(displayName('Aziz', 'Karimov', true), 'Aziz Karimov');
-    assert.equal(displayName('  ', 'Karimov', false), 'Izlanuvchi');
-    assert.equal(displayName('Aziz', '', false), 'Aziz');
+  test('maxfiylik profil qoidasi bilan bir xil', () => {
+    const u = { userId: 'u-1', username: 'aziz_k', firstName: 'Aziz', lastName: 'Karimov' };
+    const closed = publicIdentity({ ...u, isPublic: false, showFullName: true });
+    assert.deepEqual(closed, { name: pseudonym('u-1'), initials: 'I', username: null });
+    assert.match(closed.name, /^Izlanuvchi #\d{4}$/);
+    assert.ok(!closed.name.includes('Aziz'));
+    assert.deepEqual(publicIdentity({ ...u, isPublic: true, showFullName: false }), { name: '@aziz_k', initials: 'AZ', username: 'aziz_k' });
+    assert.deepEqual(publicIdentity({ ...u, isPublic: true, showFullName: true }), { name: 'Aziz Karimov', initials: 'AK', username: 'aziz_k' });
+    assert.equal(pseudonym('u-1'), pseudonym('u-1'), 'barqaror');
+    assert.notEqual(pseudonym('u-1'), pseudonym('u-2'));
     assert.equal(initialsOf('aziz', 'karimov'), 'AK');
   });
   test('teng XP — teng o‘rin', () => {
@@ -76,30 +81,30 @@ describe('reyting (PostgreSQL)', { skip: !RUN }, () => {
     board.resetCache();
     const v = await board.view(a, 'week', now);
     assert.equal(v.weekStart, '2026-12-07');
-    const mine = v.entries.filter((e) => [a, b, c].length && ['Aziz K.', 'Bonu Saidova', 'Charos A.'].includes(e.name) && e.xp > BIG);
+    const mine = v.entries.filter((e) => e.xp > BIG && e.xp < BIG * 2);
     assert.deepEqual(
-      mine.map((e) => [e.name, e.xp]),
-      [
-        ['Aziz K.', BIG + 100],
-        ['Bonu Saidova', BIG + 100],
-        ['Charos A.', BIG + 40],
-      ],
+      mine.map((e) => e.xp),
+      [BIG + 100, BIG + 100, BIG + 40],
     );
+    assert.ok(mine.some((e) => e.name === 'Bonu Saidova'));
     assert.equal(mine[0].rank, mine[1].rank, 'teng XP');
     assert.equal(mine[2].rank, mine[0].rank + 2);
-    assert.ok(!v.entries.some((e) => e.name === 'Ustoz X.'), 'ustoz reytingda yo‘q');
+    assert.ok(!v.entries.some((e) => e.xp >= BIG * 2), 'ustoz reytingda yo‘q');
     assert.equal(v.me.xp, BIG + 100);
     assert.equal(v.me.rank, mine[0].rank);
-    assert.ok(mine[0].isMe && !mine[1].isMe);
+    assert.ok(mine.filter((e) => e.xp === BIG + 100).some((e) => e.isMe));
   });
 
-  test('maxfiylik: username faqat ochiq profilda', async () => {
+  test('maxfiylik: yopiq profil — taxallus, ism ham username ham yo‘q', async () => {
     board.resetCache();
     const v = await board.view(a, 'week', now);
-    const aziz = v.entries.find((e) => e.name === 'Aziz K.' && e.xp === BIG + 100)!;
+    const aziz = v.entries.find((e) => e.isMe)!;
     const bonu = v.entries.find((e) => e.name === 'Bonu Saidova')!;
+    assert.equal(aziz.name, pseudonym(a));
     assert.equal(aziz.username, null);
+    assert.ok(!v.entries.some((e) => e.name.includes('Aziz') || e.name.includes('Charos')));
     assert.match(bonu.username!, new RegExp(`^${tag}`));
+    assert.equal(v.me.name, 'Aziz Karimov', 'o‘ziga o‘z ismi');
   });
 
   test('umumiy: Wallet.totalXpEarned; XP=0 o‘quvchining o‘rni yo‘q', async () => {

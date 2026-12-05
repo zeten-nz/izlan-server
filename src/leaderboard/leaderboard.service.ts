@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { dayKey } from '../xp/xp.engine';
-import { competitionRanks, displayName, initialsOf, weekStartKey } from './leaderboard.rules';
+import { competitionRanks, initialsOf, publicIdentity, weekStartKey } from './leaderboard.rules';
 
 export type LeaderboardScope = 'week' | 'all';
 type Row = { userId: string; xp: number; firstName: string; lastName: string; username: string; isPublic: boolean | null; showFullName: boolean | null };
@@ -22,7 +22,7 @@ const TTL_MS = 60_000;
 /**
  * Reyting: faqat STUDENT, faqat XP > 0. Hafta — XpLedger EARN yozuvlari dushanbadan (Asia/Tashkent) beri;
  * umumiy — Wallet.totalXpEarned. Top-50 ro'yxati 60s keshlanadi; o'z o'rni har so'rovda hisoblanadi.
- * Profil ochiq bo'lmasa username qaytarilmaydi (profil havolasi yo'q).
+ * Maxfiylik — profil sahifasi qoidasi (leaderboard.rules publicIdentity): yopiq profil — taxallus.
  */
 @Injectable()
 export class LeaderboardService {
@@ -48,7 +48,8 @@ export class LeaderboardService {
       me: {
         rank,
         xp: myXp,
-        name: self ? displayName(self.firstName, self.lastName, true) : '',
+        // o'zi uchun — o'z ismi (faqat o'ziga qaytadi)
+        name: self ? `${self.firstName} ${self.lastName}`.trim() : '',
         initials: self ? initialsOf(self.firstName, self.lastName) : 'I',
       },
     };
@@ -60,14 +61,8 @@ export class LeaderboardService {
   }
 
   private entry(r: Row, rank: number, me: string): LeaderboardEntry {
-    return {
-      rank,
-      name: displayName(r.firstName, r.lastName, !!r.showFullName),
-      initials: initialsOf(r.firstName, r.lastName),
-      username: r.isPublic ? r.username : null,
-      xp: r.xp,
-      isMe: r.userId === me,
-    };
+    const id = publicIdentity({ ...r, isPublic: !!r.isPublic, showFullName: !!r.showFullName });
+    return { rank, ...id, xp: r.xp, isMe: r.userId === me };
   }
 
   private async top(scope: LeaderboardScope, week: string | null, nowMs: number) {

@@ -25,5 +25,5 @@ export class LeaderboardController {
   }
 }
 
-@Module({ imports: [AuthModule], controllers: [LeaderboardController], providers: [LeaderboardService] })
+@Module({ imports: [AuthModule], controllers: [LeaderboardController], providers: [LeaderboardService], exports: [LeaderboardService] })
 export class LeaderboardModule {}

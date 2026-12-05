@@ -55,6 +55,18 @@ export class LeaderboardService {
     };
   }
 
+  /**
+   * Mehmon (kirmagan) uchun: top-10, `me` yo'q. Xuddi shu kesh va maxfiylik qoidasi — yopiq profil taxallus,
+   * username faqat ochiq profilda.
+   */
+  async publicTop(scope: LeaderboardScope, now = new Date()) {
+    const week = scope === 'week' ? weekStartKey(dayKey(now)) : null;
+    const { rows, participants } = await this.top(scope, week, now.getTime());
+    const top = rows.slice(0, 10);
+    const ranks = competitionRanks(top.map((r) => r.xp));
+    return { scope, weekStart: week, participants, entries: top.map((r, i) => this.entry(r, ranks[i], '')) };
+  }
+
   /** Testlar uchun: keshni tozalash. */
   resetCache() {
     this.cache.clear();

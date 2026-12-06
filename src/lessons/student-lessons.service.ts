@@ -8,6 +8,7 @@ import { checkAnswer, projectPage, requiredProgress, reviewProgress, unlockedCou
 import { isContentPreparing, isTopicCompleted } from '../learning/progress';
 import { XpService } from '../xp/xp.service';
 import { AchievementsService } from '../achievements/achievements.service';
+import { classLessonAccess, type ClassAccess } from '../classroom/access';
 
 @Injectable()
 export class StudentLessonsService {
@@ -29,7 +30,7 @@ export class StudentLessonsService {
   async listForTopic(userId: string, topicId: string) {
     await this.learning.topic(userId, topicId); // ruxsatni tekshiradi (403/404)
     const lessons = await this.prisma.lesson.findMany({
-      where: { topicId, publishedVersionId: { not: null } },
+      where: { topicId, publishedVersionId: { not: null }, scope: 'CATALOG' },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       include: { published: true },
     });
@@ -63,6 +64,13 @@ export class StudentLessonsService {
   private async resolveVersion(userId: string, lessonId: string) {
     const lesson = await this.prisma.lesson.findUnique({ where: { id: lessonId } });
     if (!lesson) throw new NotFoundException('Dars topilmadi');
+    // Kirish: sinf orqali (ustoz biriktirgan dars) yoki — faqat katalog darsi uchun — mavzu ochilganligi (eski qoida).
+    // Sinf darsi (CLASS) a'zo bo'lmaganga mavjudligi ham oshkor qilinmaydi (404).
+    const classroom = (await classLessonAccess(this.prisma, userId, [lesson.id])).get(lesson.id) ?? null;
+    if (!classroom) {
+      if (lesson.scope !== 'CATALOG') throw new NotFoundException('Dars topilmadi');
+      await this.learning.topic(userId, lesson.topicId);
+    }
     const done = await this.firstCompletion(this.prisma, userId, lessonId);
     let version: LessonVersion | null = null;
     if (done) {
@@ -76,10 +84,27 @@ export class StudentLessonsService {
       version = ongoing?.version ?? (lesson.publishedVersionId ? await this.prisma.lessonVersion.findUnique({ where: { id: lesson.publishedVersionId } }) : null);
     }
     if (!version) throw new NotFoundException('Dars hali nashr qilinmagan');
-    await this.learning.topic(userId, lesson.topicId);
     const parsed = parseDoc(version.doc);
     if (!parsed.ok) throw new UnprocessableEntityException("Dars hujjati buzilgan");
-    return { lesson, version, doc: parsed.doc, completedAt: done?.completedAt ?? null };
+    return { lesson, version, doc: parsed.doc, completedAt: done?.completedAt ?? null, classroom };
+  }
+
+  /** Pleer uchun sinf ma'lumoti (savol tugmasi va "ustozingiz" belgisi). */
+  private classroomView(c: ClassAccess | null) {
+    return c ? { id: c.classroomId, name: c.classroomName, teacherName: c.teacherName, canAsk: !c.archived } : null;
+  }
+
+  /**
+   * "Tushunmadim" savoli uchun kontekst: sahifa shu versiyada bo'lishi va o'quvchiga OCHIQ (gating) bo'lishi shart —
+   * yopiq sahifa haqida savol orqali uning mavjudligi/nomi bilinmasin.
+   */
+  async questionContext(userId: string, lessonId: string, pageId: string) {
+    const { lesson, version, doc, classroom } = await this.resolveVersion(userId, lessonId);
+    const pageIndex = doc.pages.findIndex((p) => p.id === pageId);
+    if (pageIndex < 0) throw new NotFoundException('Sahifa topilmadi');
+    const { count } = unlockedCount(doc, await this.attemptMap(userId, version.id));
+    if (pageIndex >= count) throw new ForbiddenException('Bu sahifa hali ochilmagan');
+    return { classroom, versionId: version.id, pageIndex, pageTitle: doc.pages[pageIndex].title, lessonTitle: lesson.title };
   }
 
   /**
@@ -122,6 +147,7 @@ export class StudentLessonsService {
     attempts: Awaited<ReturnType<StudentLessonsService['attemptMap']>>,
     progress: { completedAt: Date | null; lastPageIndex: number | null; visitedPageIds: string[] },
     stickyCompleted: boolean,
+    classroom: ClassAccess | null,
   ) {
     const { count, allDone } = unlockedCount(doc, attempts);
     const visibleIds = new Set(doc.pages.slice(0, count).flatMap((p) => p.blocks.map((b) => b.id)));
@@ -129,6 +155,8 @@ export class StudentLessonsService {
     const pageIds = new Set(doc.pages.map((p) => p.id));
     return {
       lesson: { id: lesson.id, title: lesson.title, topicId: lesson.topicId },
+      /** Dars ustoz sinfi orqali ochilgan bo'lsa — sinf (savol yuborish shu yerga ketadi) */
+      classroom: this.classroomView(classroom),
       totalPages: doc.pages.length,
       /** Ochiq sahifalar (gating). Ko'rilgan sahifa va tugatishdan ALOHIDA. */
       unlocked: count,
@@ -163,14 +191,14 @@ export class StudentLessonsService {
   }
 
   async view(userId: string, lessonId: string) {
-    const { lesson, version, doc, completedAt } = await this.resolveVersion(userId, lessonId);
+    const { lesson, version, doc, completedAt, classroom } = await this.resolveVersion(userId, lessonId);
     const progress = await this.ensureProgress(userId, version.id);
     const attempts = await this.attemptMap(userId, version.id);
-    return this.buildView(await this.grammarResolver(), lesson, version.id, doc, attempts, progress, !!completedAt || !!progress.completedAt);
+    return this.buildView(await this.grammarResolver(), lesson, version.id, doc, attempts, progress, !!completedAt || !!progress.completedAt, classroom);
   }
 
   async answer(userId: string, lessonId: string, blockId: string, payload: unknown) {
-    const { lesson, version, doc, completedAt } = await this.resolveVersion(userId, lessonId);
+    const { lesson, version, doc, completedAt, classroom } = await this.resolveVersion(userId, lessonId);
     const attempts = await this.attemptMap(userId, version.id);
     const { count } = unlockedCount(doc, attempts);
     // Faqat ochilgan sahifadagi blokka javob berish mumkin
@@ -202,7 +230,7 @@ export class StudentLessonsService {
     const progress = await this.ensureProgress(userId, version.id);
     return {
       result,
-      view: this.buildView(await this.grammarResolver(), lesson, version.id, doc, await this.attemptMap(userId, version.id), progress, !!completedAt || !!progress.completedAt),
+      view: this.buildView(await this.grammarResolver(), lesson, version.id, doc, await this.attemptMap(userId, version.id), progress, !!completedAt || !!progress.completedAt, classroom),
     };
   }
 

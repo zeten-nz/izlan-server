@@ -8,7 +8,7 @@ export const STAGE_W = 1600;
 export const STAGE_H = 900;
 export const DOC_SCHEMA_VERSION = 1;
 
-export const LIMITS = { pages: 60, blocksPerPage: 40, options: 6, blanks: 12, text: 4000, short: 300 } as const;
+export const LIMITS = { pages: 60, blocksPerPage: 40, options: 6, blanks: 12, text: 4000, short: 300, notes: 2000 } as const;
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const text = (max: number = LIMITS.text) => z.string().max(max);
@@ -126,6 +126,8 @@ export const pageSchema = z.object({
   title: short.default(''),
   /// O'tish sharti: free = erkin; answered = interaktiv bloklarga javob berilishi; correct = to'g'ri javob berilishi
   gate: z.enum(['free', 'answered', 'correct']).default('free'),
+  /// Ustoz eslatmasi (nimani aytish, qaysi misolni berish). O'quvchiga HECH QACHON yuborilmaydi (projectPage olib tashlaydi).
+  notes: text(LIMITS.notes).default(''),
   blocks: z.array(blockSchema).max(LIMITS.blocksPerPage),
 });
 
@@ -144,7 +146,7 @@ export const isInteractive = (b: Block): b is InteractiveBlock => b.type === 'ch
 export const BLANK_RE = /\[\[([A-Za-z0-9_-]{1,40})\]\]/g;
 
 export function emptyDoc(): LessonDoc {
-  return { schemaVersion: DOC_SCHEMA_VERSION, pages: [{ id: 'p1', title: '', gate: 'free', blocks: [] }] };
+  return { schemaVersion: DOC_SCHEMA_VERSION, pages: [{ id: 'p1', title: '', gate: 'free', notes: '', blocks: [] }] };
 }
 
 export interface DocIssue {

@@ -14,7 +14,7 @@ export type PlayerBlock =
   | (Omit<Extract<Block, { type: 'choice' }>, 'correctIds' | 'explanation'>)
   | (Omit<Extract<Block, { type: 'fillblank' }>, 'blanks' | 'explanation'> & { blanks: { id: string }[] });
 
-export interface PlayerPage extends Omit<Page, 'blocks'> {
+export interface PlayerPage extends Omit<Page, 'blocks' | 'notes'> {
   blocks: PlayerBlock[];
 }
 
@@ -38,7 +38,9 @@ export function projectBlock(b: Block, resolve: GrammarResolver = NO_GRAMMAR): P
 }
 
 export function projectPage(p: Page, resolve: GrammarResolver = NO_GRAMMAR): PlayerPage {
-  return { ...p, blocks: p.blocks.map((b) => projectBlock(b, resolve)) };
+  // Ustoz eslatmasi o'quvchiga chiqmaydi
+  const { notes: _n, ...rest } = p;
+  return { ...rest, blocks: p.blocks.map((b) => projectBlock(b, resolve)) };
 }
 
 export interface AnswerResult {

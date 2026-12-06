@@ -106,4 +106,19 @@ describe('HTTP: admin statistikasi va ustozlar ro‘yxati', { skip: !RUN }, () =
     assert.equal(row.lessons, 0);
     assert.ok(!JSON.stringify(r.json).includes('passwordHash'));
   });
+
+  test('POST teachers: rozilik belgisisiz ustoz yaratiladi (rozilikni ustoz o‘zi beradi)', async () => {
+    const admin = await mkUser('a3', 'ADMIN');
+    const username = `${tag}nt`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/teachers',
+      headers: { cookie: `${cookieName}=${admin.token}`, 'content-type': 'application/json' },
+      payload: { firstName: 'Yangi', lastName: 'Ustoz', username, birthYear: 1990, email: `${username}@test.invalid`, password: 'Spec12345a', confirmPassword: 'Spec12345a' },
+    });
+    const created = await prisma.user.findUnique({ where: { username } });
+    if (created) userIds.push(created.id);
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(created?.role, 'TEACHER');
+  });
 });

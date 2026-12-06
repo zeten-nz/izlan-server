@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Header, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { RegisterDto } from '../auth/dto';
+import { AccountFieldsDto } from '../auth/dto';
 import { Roles, RolesGuard } from '../auth/roles';
 import { SessionGuard } from '../auth/session.guard';
 import { AdminService } from './admin.service';
@@ -27,7 +27,7 @@ export class AdminController {
 
   @Post('teachers')
   @HttpCode(200)
-  createTeacher(@Body() dto: RegisterDto) {
+  createTeacher(@Body() dto: AccountFieldsDto) {
     return this.admin.createTeacher(dto);
   }
 }

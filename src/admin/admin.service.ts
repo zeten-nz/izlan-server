@@ -1,7 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { hashPassword } from '../auth/crypto.util';
-import type { RegisterDto } from '../auth/dto';
+import type { AccountFieldsDto } from '../auth/dto';
 import { summarizeIncomes, tashkentMonthOf, tashkentMonthRange } from '../billing/billing.rules';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -15,7 +15,7 @@ const fail = (status: HttpStatus, errors: Record<string, string>) =>
 export class AdminService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createTeacher(dto: RegisterDto) {
+  async createTeacher(dto: AccountFieldsDto) {
     if (dto.password !== dto.confirmPassword) throw fail(HttpStatus.BAD_REQUEST, { confirmPassword: 'Parollar mos kelmadi' });
     if (dto.birthYear > new Date().getFullYear() - TEACHER_MIN_AGE) {
       throw fail(HttpStatus.BAD_REQUEST, { birthYear: `Ustoz kamida ${TEACHER_MIN_AGE} yoshda bo'lishi kerak` });

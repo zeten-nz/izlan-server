@@ -8,6 +8,8 @@ import { emptyDoc, isInteractive, parseDoc, publishIssues, type LessonDoc } from
 import { collectGrammarRefs, grammarIssues, registryVersionIssue } from './grammar-check';
 import { collectMediaRefs, mediaIssues } from './media-check';
 import { checkAnswer, projectPage } from './player';
+import { parseStrokes } from '../classroom/board';
+import type { LessonScope } from '@prisma/client';
 
 @Injectable()
 export class StaffLessonsService {
@@ -55,6 +57,15 @@ export class StaffLessonsService {
     };
   }
 
+  /**
+   * Izlan katalogiga (hamma o'quvchilarga) dars chiqarish huquqi: ADMIN yoki katalog darslari muallifi bo'lgan ustoz
+   * (Izlan kontent jamoasi). Qolgan ustozlar faqat o'z sinflari uchun dars yaratadi.
+   */
+  async canCatalog(user: PublicUser): Promise<boolean> {
+    if (user.role === 'ADMIN') return true;
+    return (await this.prisma.lesson.count({ where: { authorId: user.id, scope: 'CATALOG' } })) > 0;
+  }
+
   async list(user: PublicUser) {
     const lessons = await this.prisma.lesson.findMany({
       where: user.role === 'ADMIN' ? {} : { authorId: user.id },
@@ -62,11 +73,13 @@ export class StaffLessonsService {
       include: { topic: { include: { level: { include: { direction: true } } } }, published: { select: { rev: true, publishedAt: true } } },
     });
     return {
+      canCatalog: await this.canCatalog(user),
       lessons: lessons.map((l) => ({
         id: l.id,
         title: l.title,
         updatedAt: l.updatedAt,
         published: l.published ? { rev: l.published.rev, at: l.published.publishedAt } : null,
+        scope: l.scope,
         topic: {
           id: l.topic.id,
           title: l.topic.title,
@@ -95,13 +108,29 @@ export class StaffLessonsService {
     });
   }
 
-  async create(user: PublicUser, topicId: string, title: string) {
+  /** So'ralgan ko'rinish doirasi: katalog faqat huquqi borlarga; berilmasa — huquqi bo'lsa katalog, aks holda sinf. */
+  private async resolveScope(user: PublicUser, wanted?: LessonScope): Promise<LessonScope> {
+    const can = await this.canCatalog(user);
+    if (wanted === 'CATALOG' && !can) throw new ForbiddenException("Izlan katalogiga dars qo'shish huquqi yo'q");
+    return wanted ?? (user.role === 'ADMIN' ? 'CATALOG' : 'CLASS');
+  }
+
+  /** Yangi dars. `doc` — shablon (mijozdagi tayyor shablonlardan); bo'lmasa bo'sh dars. */
+  async create(user: PublicUser, topicId: string, title: string, opts: { doc?: unknown; scope?: LessonScope } = {}) {
     const topic = await this.prisma.topic.findUnique({ where: { id: topicId } });
     if (!topic) throw new NotFoundException('Mavzu topilmadi');
+    let doc: LessonDoc = emptyDoc();
+    if (opts.doc !== undefined) {
+      const parsed = parseDoc(opts.doc);
+      if (!parsed.ok) throw this.invalid(parsed.issues);
+      doc = parsed.doc;
+    }
+    const scope = await this.resolveScope(user, opts.scope);
     const lesson = await this.createInTopic(topicId, {
       authorId: user.id,
       title: title.trim(),
-      versions: { create: { status: 'DRAFT', doc: emptyDoc() as unknown as Prisma.InputJsonValue } },
+      scope,
+      versions: { create: { status: 'DRAFT', doc: doc as unknown as Prisma.InputJsonValue } },
     });
     return { id: lesson.id };
   }
@@ -116,6 +145,7 @@ export class StaffLessonsService {
       id: lesson.id,
       topicId: lesson.topicId,
       title: lesson.title,
+      scope: lesson.scope,
       draft: { rev: draft.rev, doc: draft.doc },
       published: published ? { rev: published.rev, at: published.publishedAt } : null,
       /** Qoralamada nashr qilinmagan o'zgarish bormi */
@@ -189,6 +219,8 @@ export class StaffLessonsService {
     const copy = await this.createInTopic(topicId ?? src.topicId, {
       authorId: user.id,
       title: (title ?? `${src.title} (nusxa)`).trim().slice(0, 120),
+      // Nusxa manbaning doirasida qoladi (katalog huquqi yo'qolgan bo'lsa — sinf darsi)
+      scope: src.scope === 'CATALOG' && (await this.canCatalog(user)) ? 'CATALOG' : 'CLASS',
       versions: { create: { status: 'DRAFT', doc: draft.doc as Prisma.InputJsonValue } },
     });
     return { id: copy.id };
@@ -217,15 +249,126 @@ export class StaffLessonsService {
     return { pages: parsed.doc.pages.map((p) => projectPage(p, resolve)) };
   }
 
-  async previewAnswer(user: PublicUser, id: string, blockId: string, payload: unknown) {
-    await this.own(user, id);
-    const draft = await this.draftOf(id);
-    const parsed = parseDoc(draft.doc);
+  /** Javob tekshirish (saqlanmaydi). `source`: taqdimotda nashr versiyasi ko'rsatilgan bo'lsa — o'sha versiya bo'yicha. */
+  async previewAnswer(user: PublicUser, id: string, blockId: string, payload: unknown, source: 'draft' | 'published' = 'draft') {
+    const lesson = await this.own(user, id);
+    const version =
+      source === 'published' && lesson.publishedVersionId
+        ? await this.prisma.lessonVersion.findUniqueOrThrow({ where: { id: lesson.publishedVersionId } })
+        : await this.draftOf(id);
+    const parsed = parseDoc(version.doc);
     if (!parsed.ok) throw this.invalid(parsed.issues);
     const block = (parsed.doc as LessonDoc).pages.flatMap((p) => p.blocks).find((b) => b.id === blockId);
     if (!block || !isInteractive(block)) throw new NotFoundException('Savol bloki topilmadi');
     const result = checkAnswer(block, payload);
     if (!result) throw new UnprocessableEntityException("Javob formati noto'g'ri");
     return result;
+  }
+
+  // ───────────── Ko'rinish doirasi ─────────────
+
+  async setScope(user: PublicUser, id: string, scope: LessonScope) {
+    await this.own(user, id);
+    if (!(await this.canCatalog(user))) throw new ForbiddenException("Izlan katalogini boshqarish huquqi yo'q");
+    await this.prisma.lesson.update({ where: { id }, data: { scope } });
+    return { ok: true, scope };
+  }
+
+  // ───────────── Taqdimot (sinfda dars o'tish) va doska ─────────────
+
+  /**
+   * Ustoz darsni sinfda ko'rsatadi: hamma sahifalar ochiq (gating yo'q), o'quvchi ko'rinishidagi bloklar (javoblar yo'q),
+   * alohida — ustoz eslatmalari va saqlangan doska yozuvlari. Manba: nashr bo'lsa nashr (o'quvchilar ko'rgani), aks holda qoralama.
+   */
+  async present(user: PublicUser, id: string, want?: 'draft' | 'published') {
+    const lesson = await this.own(user, id);
+    const usePublished = want !== 'draft' && !!lesson.publishedVersionId;
+    const version = usePublished
+      ? await this.prisma.lessonVersion.findUniqueOrThrow({ where: { id: lesson.publishedVersionId! } })
+      : await this.draftOf(id);
+    const parsed = parseDoc(version.doc);
+    if (!parsed.ok) throw this.invalid(parsed.issues);
+    const reg = await this.grammar.getRegistry();
+    const resolve = reg ? (ruleId: string) => reg.resolveForPlayer(ruleId) : undefined;
+    const draft = usePublished ? await this.draftOf(id) : version;
+    return {
+      id: lesson.id,
+      title: lesson.title,
+      topicId: lesson.topicId,
+      source: usePublished ? 'published' : 'draft',
+      hasPublished: !!lesson.publishedVersionId,
+      /** Qoralamada nashr qilinmagan o'zgarish bor (taqdimot nashrni ko'rsatyapti) */
+      draftAhead: usePublished && draft.rev !== version.rev,
+      pages: parsed.doc.pages.map((p) => projectPage(p, resolve)),
+      notes: Object.fromEntries(parsed.doc.pages.map((p) => [p.id, p.notes])),
+      board: await this.board(user, id),
+    };
+  }
+
+  /** Ustozning shu darsdagi doska yozuvlari: { [pageId]: strokes }. */
+  async board(user: PublicUser, id: string): Promise<Record<string, unknown>> {
+    await this.own(user, id);
+    const rows = await this.prisma.lessonAnnotation.findMany({ where: { lessonId: id, authorId: user.id } });
+    return Object.fromEntries(rows.map((r) => [r.pageId, r.strokes]));
+  }
+
+  /** Bitta sahifa yozuvini saqlaydi (to'liq almashtiradi). Bo'sh ro'yxat — yozuv o'chiriladi. */
+  async saveBoard(user: PublicUser, id: string, pageId: string, input: unknown) {
+    await this.own(user, id);
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(pageId)) throw new NotFoundException('Sahifa topilmadi');
+    const parsed = parseStrokes(input);
+    if (!parsed.ok) throw new UnprocessableEntityException(parsed.message);
+    const key = { lessonId_authorId_pageId: { lessonId: id, authorId: user.id, pageId } };
+    if (parsed.strokes.length === 0) {
+      await this.prisma.lessonAnnotation.deleteMany({ where: { lessonId: id, authorId: user.id, pageId } });
+      return { ok: true, strokes: 0 };
+    }
+    const strokes = parsed.strokes as unknown as Prisma.InputJsonValue;
+    await this.prisma.lessonAnnotation.upsert({ where: key, create: { lessonId: id, authorId: user.id, pageId, strokes }, update: { strokes } });
+    return { ok: true, strokes: parsed.strokes.length };
+  }
+
+  // ───────────── Izlan kutubxonasi: tayyor darslardan nusxa ─────────────
+
+  /** Nashr qilingan katalog darslari (Izlan rasmiy dasturi), dastur tartibida. */
+  async library() {
+    const rows = await this.prisma.lesson.findMany({
+      where: { scope: 'CATALOG', publishedVersionId: { not: null } },
+      include: { published: { select: { doc: true } }, topic: { include: { level: { include: { direction: true } } } } },
+    });
+    rows.sort(
+      (a, b) =>
+        a.topic.level.direction.sortOrder - b.topic.level.direction.sortOrder ||
+        a.topic.level.ord - b.topic.level.ord ||
+        a.topic.ord - b.topic.ord ||
+        a.sortOrder - b.sortOrder ||
+        a.title.localeCompare(b.title),
+    );
+    return {
+      lessons: rows.map((l) => {
+        const parsed = l.published ? parseDoc(l.published.doc) : null;
+        return {
+          id: l.id,
+          title: l.title,
+          pages: parsed?.ok ? parsed.doc.pages.length : 0,
+          topic: { id: l.topic.id, title: l.topic.title, ord: l.topic.ord, levelCode: l.topic.level.code, directionId: l.topic.level.directionId, directionTitle: l.topic.level.direction.title },
+        };
+      }),
+    };
+  }
+
+  /** Katalog darsining NASHR versiyasidan ustozga o'z (sinf) darsi sifatida nusxa: keyin erkin o'zgartiradi. */
+  async copyFromLibrary(user: PublicUser, id: string, topicId?: string) {
+    const src = await this.prisma.lesson.findUnique({ where: { id }, include: { published: true } });
+    if (!src || src.scope !== 'CATALOG' || !src.published) throw new NotFoundException('Dars topilmadi');
+    if (topicId && !(await this.prisma.topic.findUnique({ where: { id: topicId } }))) throw new NotFoundException('Mavzu topilmadi');
+    const copy = await this.createInTopic(topicId ?? src.topicId, {
+      authorId: user.id,
+      title: src.title.slice(0, 120),
+      scope: 'CLASS',
+      copiedFromId: src.id,
+      versions: { create: { status: 'DRAFT', doc: src.published.doc as Prisma.InputJsonValue } },
+    });
+    return { id: copy.id };
   }
 }

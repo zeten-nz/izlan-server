@@ -4,6 +4,7 @@ import { LearningService } from '../learning/learning.service';
 import { parseDoc, type LessonDoc } from '../lessons/doc.schema';
 import { StudentLessonsService } from '../lessons/student-lessons.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { classLessonAccess } from '../classroom/access';
 import type {
   CreateNoteDto,
   CreateVocabularyDto,
@@ -100,6 +101,8 @@ export class NotebookService {
     const dirs = dirIds.length ? await this.prisma.direction.findMany({ where: { id: { in: dirIds } }, select: { id: true, title: true } }) : [];
     const dirTitle = new Map(dirs.map((d) => [d.id, d.title]));
     const accessible = await this.learning.accessibleTopicIds(userId, topicIds);
+    // Ustoz sinfi darslari mavzu orqali emas, sinf a'zoligi orqali ochiq
+    const viaClass = await classLessonAccess(this.prisma, userId, lessons.map((l) => l.id));
 
     return (r: SourceRow) => {
       const lesson = r.lessonId ? lessonById.get(r.lessonId) : undefined;
@@ -107,7 +110,7 @@ export class NotebookService {
       const topic = topicId ? topicById.get(topicId) : undefined;
       let state: SourceState = 'none';
       if (r.lessonId) {
-        state = !lesson ? 'missing' : !lesson.publishedVersionId ? 'unpublished' : topicId && accessible.has(topicId) ? 'ok' : 'locked';
+        state = !lesson ? 'missing' : !lesson.publishedVersionId ? 'unpublished' : viaClass.has(lesson.id) || (topicId && accessible.has(topicId)) ? 'ok' : 'locked';
       }
       const directionId = topic?.level.directionId ?? r.directionId;
       return {
@@ -434,6 +437,7 @@ export class NotebookService {
     const topics = topicIds.length ? await this.prisma.topic.findMany({ where: { id: { in: topicIds } }, select: { id: true, title: true } }) : [];
     const topicTitle = new Map(topics.map((t) => [t.id, t.title]));
     const accessible = await this.learning.accessibleTopicIds(userId, topicIds);
+    const viaClass = await classLessonAccess(this.prisma, userId, [...new Set(rows.map((r) => r.version.lesson.id))]);
 
     const docs = new Map<string, LessonDoc | null>();
     const docOf = (versionId: string, raw: unknown) => {
@@ -459,7 +463,7 @@ export class NotebookService {
           id: r.id,
           lessonId: lesson.id,
           lessonTitle: lesson.title,
-          topic: { id: lesson.topicId, title: topicTitle.get(lesson.topicId) ?? '', accessible: accessible.has(lesson.topicId) && !!lesson.publishedVersionId },
+          topic: { id: lesson.topicId, title: topicTitle.get(lesson.topicId) ?? '', accessible: (viaClass.has(lesson.id) || accessible.has(lesson.topicId)) && !!lesson.publishedVersionId },
           pageId: pg.id,
           pageIndex,
           pageTitle: pg.title,

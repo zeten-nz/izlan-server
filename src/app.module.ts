@@ -10,6 +10,7 @@ import { GuestModule } from './guest/guest.controller';
 import { LeaderboardModule } from './leaderboard/leaderboard.controller';
 import { LearningModule } from './learning/learning.module';
 import { LessonsModule } from './lessons/lessons.module';
+import { ClassroomModule } from './classroom/classroom.module';
 import { NotebookModule } from './notebook/notebook.module';
 import { ProfileModule } from './profile/profile.module';
 import { QuizModule } from './quiz/quiz.module';
@@ -27,6 +28,7 @@ import { PrismaModule } from './prisma/prisma.service';
     LearningModule,
     AdminModule,
     LessonsModule,
+    ClassroomModule,
     NotebookModule,
     ProfileModule,
     XpModule,

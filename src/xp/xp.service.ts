@@ -197,7 +197,7 @@ export class XpService {
 
   /** Mavzu tugagan: nashr qilingan darslar bor va hammasi (istalgan versiyada) tugatilgan. */
   private async topicIsComplete(tx: Tx, userId: string, topicId: string): Promise<boolean> {
-    const lessons = await tx.lesson.findMany({ where: { topicId, publishedVersionId: { not: null } }, select: { id: true } });
+    const lessons = await tx.lesson.findMany({ where: { topicId, publishedVersionId: { not: null }, scope: 'CATALOG' }, select: { id: true } });
     if (lessons.length === 0) return false;
     const done = await tx.lessonProgress.findMany({
       where: { userId, completedAt: { not: null }, version: { lessonId: { in: lessons.map((l) => l.id) } } },

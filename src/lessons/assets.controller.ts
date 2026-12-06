@@ -5,6 +5,8 @@ import type { PublicUser } from '../auth/auth.service';
 import { Roles, RolesGuard } from '../auth/roles';
 import { CurrentUser, SessionGuard } from '../auth/session.guard';
 import { LearningService } from '../learning/learning.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { classLessonAccess } from '../classroom/access';
 import { AssetsService } from './assets.service';
 import { MAX_AUDIO_BYTES } from './media';
 import { parseRange } from './range';
@@ -15,6 +17,7 @@ export class AssetsController {
   constructor(
     private readonly assets: AssetsService,
     private readonly learning: LearningService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** Ustoz rasm/audio yuklaydi (multipart, bitta fayl). */
@@ -42,7 +45,12 @@ export class AssetsController {
     if (user.role === 'STUDENT') {
       const topics = await this.assets.topicsUsing(id);
       const open = topics.length ? await this.learning.accessibleTopicIds(user.id, topics) : new Set<string>();
-      if (open.size === 0) throw new NotFoundException('Fayl topilmadi');
+      if (open.size === 0) {
+        // Ustoz sinfi darsida ishlatilgan fayl: o'quvchi shu sinf a'zosi bo'lsa
+        const classLessons = await this.assets.classLessonsUsing(id);
+        const viaClass = classLessons.length ? await classLessonAccess(this.prisma, user.id, classLessons) : new Map();
+        if (viaClass.size === 0) throw new NotFoundException('Fayl topilmadi');
+      }
     }
     const { row, data } = await this.assets.read(id);
     const range = parseRange(req.headers.range, data.length);

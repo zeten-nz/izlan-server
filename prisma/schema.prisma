@@ -59,6 +59,11 @@ model User {
   moneyLedger   MoneyLedger[]
   courseAccess  CourseAccess[]
   topupRequests TopupRequest[]
+
+  teachingClasses   Classroom[]        @relation("ClassroomTeacher")
+  classMemberships  ClassroomMember[]
+  lessonQuestions   LessonQuestion[]   @relation("QuestionStudent")
+  lessonAnnotations LessonAnnotation[]
 }
 
 /// Server-side sessiya. Cookie'da faqat tasodifiy token, bazada uning hash'i.
@@ -300,25 +305,40 @@ enum LessonVersionStatus {
   PUBLISHED
 }
 
+/// Dars kimga ko'rinadi: CATALOG = Izlan rasmiy dasturi (mavzu orqali hamma o'quvchiga);
+/// CLASS = ustozning o'z darsi (faqat shu dars biriktirilgan sinf a'zolariga).
+enum LessonScope {
+  CATALOG
+  CLASS
+}
+
 /// Ustoz yaratgan dars. Mazmun `LessonVersion.doc` (JSON hujjat) ichida.
 model Lesson {
-  id                 String   @id @default(uuid())
+  id                 String      @id @default(uuid())
   topicId            String
   authorId           String
   title              String
   /// Hozir o'quvchilarga ko'rinayotgan (o'zgarmas) versiya; null = hali nashr qilinmagan
-  publishedVersionId String?  @unique
+  publishedVersionId String?     @unique
   /// Mavzu ichidagi tartib (oraliq 100). Teng bo'lsa createdAt, id bo'yicha.
-  sortOrder          Int      @default(0)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  sortOrder          Int         @default(0)
+  /// Eski darslar CATALOG (avvalgi xulq saqlanadi). Yangi: ustoz -> CLASS, admin -> CATALOG.
+  scope              LessonScope @default(CATALOG)
+  /// Izlan kutubxonasidan nusxa olingan bo'lsa — manba dars (FK'siz: manba o'chsa ham nusxa yashaydi)
+  copiedFromId       String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
 
-  topic     Topic           @relation(fields: [topicId], references: [id], onDelete: Cascade)
-  author    User            @relation(fields: [authorId], references: [id], onDelete: Restrict)
-  versions  LessonVersion[] @relation("LessonVersions")
-  published LessonVersion?  @relation("LessonPublished", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  topic       Topic              @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  author      User               @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  versions    LessonVersion[]    @relation("LessonVersions")
+  published   LessonVersion?     @relation("LessonPublished", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  classes     ClassroomLesson[]
+  questions   LessonQuestion[]
+  annotations LessonAnnotation[]
 
   @@index([topicId])
+  @@index([scope])
   @@index([topicId, sortOrder])
   @@index([authorId])
 }
@@ -1105,4 +1125,123 @@ model BankIncome {
   topupRequest TopupRequest? @relation(fields: [topupRequestId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
+}
+
+// ───────────── Ustoz sinflari, "Tushunmadim" savollari, doska yozuvlari ─────────────
+
+/// Ustozning sinfi: o'quvchilar qo'shilish kodi bilan kiradi va ustoz biriktirgan darslarni o'tadi.
+model Classroom {
+  id         String    @id @default(uuid())
+  teacherId  String
+  name       String
+  /// Qo'shilish kodi: 6 belgi, chalkash belgilarsiz (0/O, 1/I yo'q)
+  joinCode   String    @unique
+  /// Javob shablonlari uchun standart joy, masalan "109-xona" (ixtiyoriy)
+  room       String    @default("")
+  /// Onlayn guruh havolasi (faqat https), masalan Telegram guruh (ixtiyoriy)
+  helpLink   String    @default("")
+  /// Arxivlangan sinfga yangi o'quvchi qo'shilmaydi va savol yuborilmaydi; tarix saqlanadi
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  teacher   User              @relation("ClassroomTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  members   ClassroomMember[]
+  lessons   ClassroomLesson[]
+  questions LessonQuestion[]
+
+  @@index([teacherId])
+}
+
+model ClassroomMember {
+  id          String   @id @default(uuid())
+  classroomId String
+  userId      String
+  joinedAt    DateTime @default(now())
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, userId])
+  @@index([userId])
+}
+
+/// Sinfga biriktirilgan dars (faqat ustozning o'z darsi). Tartib oraliq 100.
+model ClassroomLesson {
+  id          String   @id @default(uuid())
+  classroomId String
+  lessonId    String
+  sortOrder   Int      @default(0)
+  addedAt     DateTime @default(now())
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  lesson    Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, lessonId])
+  @@index([lessonId])
+}
+
+enum LessonQuestionKind {
+  /// Tushunmadim
+  NOT_UNDERSTOOD
+  /// Nega bunday?
+  WHY
+  /// Xato bor deb o'ylayman
+  MISTAKE
+}
+
+enum LessonQuestionStatus {
+  /// Ustoz hali javob bermagan
+  OPEN
+  /// Ustoz javob yozgan
+  ANSWERED
+  /// O'quvchi "tushundim" dedi (yoki ustoz yopdi)
+  RESOLVED
+}
+
+/// O'quvchining dars sahifasidagi savoli. Chat EMAS: bitta savol — ustozning bitta javobi (tahrirlanadi).
+/// Sahifa/dars nomlari yuborilgan paytdagi snapshot (dars o'zgarsa ham kontekst saqlanadi).
+model LessonQuestion {
+  id            String               @id @default(uuid())
+  classroomId   String
+  studentId     String
+  lessonId      String
+  versionId     String?
+  pageId        String
+  pageIndex     Int
+  pageTitle     String               @default("")
+  lessonTitle   String
+  kind          LessonQuestionKind
+  text          String               @default("")
+  status        LessonQuestionStatus @default(OPEN)
+  replyText     String?
+  replyAt       DateTime?
+  /// O'quvchi javobni ko'rganmi (o'qilmagan javoblar belgisi uchun)
+  studentSeenAt DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  student   User      @relation("QuestionStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  lesson    Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([classroomId, status])
+  @@index([studentId, createdAt])
+  @@index([lessonId, pageId])
+}
+
+/// Ustozning doska yozuvlari: (dars, ustoz, sahifa) bo'yicha bitta qator. Chiziqlar sahna koordinatalarida (1600x900),
+/// shuning uchun ekran o'lchami o'zgarsa ham joyida turadi.
+model LessonAnnotation {
+  id        String   @id @default(uuid())
+  lessonId  String
+  authorId  String
+  pageId    String
+  strokes   Json
+  updatedAt DateTime @updatedAt
+
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, authorId, pageId])
 }

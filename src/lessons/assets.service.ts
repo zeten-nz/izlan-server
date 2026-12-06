@@ -54,22 +54,36 @@ export class AssetsService {
     return { assets, files };
   }
 
-  /** asset → uni ishlatadigan nashr qilingan dars mavzulari. Qisqa kesh: audio ko'p sahifada har so'rovda JSON skan qilinmasin. */
-  private readonly topicCache = new Map<string, { topics: string[]; at: number }>();
+  /**
+   * asset → uni ishlatadigan nashr qilingan darslar: katalog darslarining mavzulari (mavzu ochiq bo'lsa ruxsat) va
+   * sinf darslari (sinf a'zosiga ruxsat). Qisqa kesh: audio ko'p sahifada har so'rovda JSON skan qilinmasin.
+   */
+  private readonly topicCache = new Map<string, { topics: string[]; classLessons: string[]; at: number }>();
   private static readonly TOPIC_CACHE_MS = 5 * 60_000;
   private static readonly TOPIC_CACHE_MAX = 5_000;
 
   async topicsUsing(id: string): Promise<string[]> {
+    return (await this.usage(id)).topics;
+  }
+
+  async classLessonsUsing(id: string): Promise<string[]> {
+    return (await this.usage(id)).classLessons;
+  }
+
+  private async usage(id: string): Promise<{ topics: string[]; classLessons: string[] }> {
     const hit = this.topicCache.get(id);
-    if (hit && Date.now() - hit.at < AssetsService.TOPIC_CACHE_MS) return hit.topics;
+    if (hit && Date.now() - hit.at < AssetsService.TOPIC_CACHE_MS) return hit;
     // id ParseUUIDPipe'dan o'tgan (faqat hex va '-'), LIKE uchun xavfsiz; baribir parametr sifatida beriladi
-    const rows = await this.prisma.$queryRaw<{ topicId: string }[]>`
-      SELECT DISTINCT l."topicId" FROM "LessonVersion" v JOIN "Lesson" l ON l.id = v."lessonId"
+    const rows = await this.prisma.$queryRaw<{ topicId: string; lessonId: string; scope: string }[]>`
+      SELECT DISTINCT l."topicId", l.id AS "lessonId", l.scope::text AS scope FROM "LessonVersion" v JOIN "Lesson" l ON l.id = v."lessonId"
       WHERE v.status = 'PUBLISHED' AND v.doc::text LIKE ${'%' + id + '%'}`;
-    const topics = rows.map((r) => r.topicId);
+    const topics = [...new Set(rows.filter((r) => r.scope === 'CATALOG').map((r) => r.topicId))];
+    // Sinf orqali: istalgan doiradagi dars (admin katalog darsini ham sinfga biriktirishi mumkin)
+    const classLessons = [...new Set(rows.map((r) => r.lessonId))];
     if (this.topicCache.size >= AssetsService.TOPIC_CACHE_MAX) this.topicCache.clear();
-    this.topicCache.set(id, { topics, at: Date.now() });
-    return topics;
+    const entry = { topics, classLessons, at: Date.now() };
+    this.topicCache.set(id, entry);
+    return entry;
   }
 
   async read(id: string) {

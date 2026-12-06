@@ -37,6 +37,8 @@ async function bootstrap() {
     .addHook('onRoute', (route) => {
       if (route.method === 'PUT' && route.url.startsWith('/api/staff/lessons/')) route.bodyLimit = 1024 * 1024;
       if (route.method === 'POST' && route.url === '/api/assets') route.bodyLimit = 16 * 1024 * 1024;
+      // Shablon bilan yangi dars (hujjat so'rov tanasida)
+      if (route.method === 'POST' && route.url === '/api/staff/lessons') route.bodyLimit = 256 * 1024;
     });
   const config = app.get(AppConfig);
   config.authSecret; // yetishmasa darrov xato bersin

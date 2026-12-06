@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BoardDto } from '../classroom/dto';
 import { Throttle } from '@nestjs/throttler';
 import type { PublicUser } from '../auth/auth.service';
 import { Roles, RolesGuard } from '../auth/roles';
 import { CurrentUser, SessionGuard } from '../auth/session.guard';
-import { CreateLessonDto, DuplicateLessonDto, PreviewAnswerDto, SaveDraftDto } from './dto';
+import { CopyLessonDto, CreateLessonDto, DuplicateLessonDto, PreviewAnswerDto, SaveDraftDto, SetScopeDto } from './dto';
 import { StaffLessonsService } from './staff-lessons.service';
 
 /** Ustoz muhiti (Studio): darslarni yaratish, tahrirlash, nashr qilish. */
@@ -27,7 +28,7 @@ export class StaffLessonsController {
   @Post('lessons')
   @HttpCode(200)
   create(@CurrentUser() user: PublicUser, @Body() dto: CreateLessonDto) {
-    return this.lessons.create(user, dto.topicId, dto.title);
+    return this.lessons.create(user, dto.topicId, dto.title, { doc: dto.doc, scope: dto.scope });
   }
 
   @Get('lessons/:id')
@@ -75,6 +76,39 @@ export class StaffLessonsController {
   @Post('lessons/:id/preview/answer')
   @HttpCode(200)
   previewAnswer(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PreviewAnswerDto) {
-    return this.lessons.previewAnswer(user, id, dto.blockId, dto.payload);
+    return this.lessons.previewAnswer(user, id, dto.blockId, dto.payload, dto.source);
+  }
+
+  @Put('lessons/:id/scope')
+  setScope(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SetScopeDto) {
+    return this.lessons.setScope(user, id, dto.scope);
+  }
+
+  /** Sinfda dars o'tish (taqdimot): hamma sahifa ochiq + ustoz eslatmalari + doska yozuvlari. */
+  @Get('lessons/:id/present')
+  present(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string, @Query('source') source?: string) {
+    return this.lessons.present(user, id, source === 'draft' ? 'draft' : source === 'published' ? 'published' : undefined);
+  }
+
+  @Get('lessons/:id/board')
+  board(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.lessons.board(user, id);
+  }
+
+  @Put('lessons/:id/board/:pageId')
+  saveBoard(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string, @Param('pageId') pageId: string, @Body() dto: BoardDto) {
+    return this.lessons.saveBoard(user, id, pageId, dto.strokes);
+  }
+
+  /** Izlan kutubxonasi: nashr qilingan katalog darslari (nusxa olish uchun). */
+  @Get('library')
+  library() {
+    return this.lessons.library();
+  }
+
+  @Post('library/:id/copy')
+  @HttpCode(200)
+  copy(@CurrentUser() user: PublicUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CopyLessonDto) {
+    return this.lessons.copyFromLibrary(user, id, dto.topicId);
   }
 }

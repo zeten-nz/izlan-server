@@ -58,7 +58,7 @@ export class ProgressService {
 
     const lessons = topicIds.length
       ? await this.prisma.lesson.findMany({
-          where: { topicId: { in: topicIds }, publishedVersionId: { not: null } },
+          where: { topicId: { in: topicIds }, publishedVersionId: { not: null }, scope: 'CATALOG' },
           include: { published: { select: { doc: true } } },
         })
       : [];

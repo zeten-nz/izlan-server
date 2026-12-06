@@ -150,7 +150,7 @@ export class LearningService {
     const out = new Map<string, TopicCounts>(topicIds.map((id) => [id, { total: 0, completed: 0 }]));
     if (topicIds.length === 0) return out;
     const lessons = await db.lesson.findMany({
-      where: { topicId: { in: topicIds }, publishedVersionId: { not: null } },
+      where: { topicId: { in: topicIds }, publishedVersionId: { not: null }, scope: 'CATALOG' },
       select: { id: true, topicId: true },
     });
     const done = lessons.length

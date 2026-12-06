@@ -50,7 +50,7 @@ export class CatalogService {
     if (directions.length === 0) return [];
     const dIds = directions.map((d) => d.id);
     const topicIds = directions.flatMap((d) => d.levels.flatMap((l) => l.topics.map((t) => t.id)));
-    const inTopics = topicIds.length ? { topicId: { in: topicIds } } : { topicId: { in: ['-'] } };
+    const inTopics = topicIds.length ? { topicId: { in: topicIds }, scope: 'CATALOG' as const } : { topicId: { in: ['-'] } };
 
     const [uds, placeAgg, qDir, qLevel, qTopic, lessons, published, progress] = await Promise.all([
       db.userDirection.findMany({ where: { directionId: { in: dIds } }, select: { directionId: true, currentLevelOrd: true, topicFrontier: true } }),

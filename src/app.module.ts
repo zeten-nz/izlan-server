@@ -6,6 +6,8 @@ import { BillingModule } from './billing/billing.module';
 import { HealthModule } from './health/health.controller';
 import { AchievementsModule } from './achievements/achievements.module';
 import { AdminModule } from './admin/admin.module';
+import { GuestModule } from './guest/guest.controller';
+import { LeaderboardModule } from './leaderboard/leaderboard.controller';
 import { LearningModule } from './learning/learning.module';
 import { LessonsModule } from './lessons/lessons.module';
 import { NotebookModule } from './notebook/notebook.module';
@@ -28,6 +30,8 @@ import { PrismaModule } from './prisma/prisma.service';
     NotebookModule,
     ProfileModule,
     XpModule,
+    LeaderboardModule,
+    GuestModule,
     QuizModule,
     ShopModule,
     AchievementsModule,

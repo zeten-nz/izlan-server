@@ -1,10 +1,10 @@
 /**
- * FAQAT DEV: sinf/savol/doska oqimini qo'lda va brauzerda sinash uchun ikkita hisob — qa_ustoz (TEACHER) va
- * qa_oquvchi (STUDENT). Parol kodda yo'q: QA_PASSWORD muhit o'zgaruvchisidan (server/.env). Takroriy ishga tushirish
+ * FAQAT DEV: sinf/savol/doska oqimini va ustoz/admin sahifalarini (docs/ustoz-admin) qo'lda va brauzerda sinash uchun
+ * hisoblar — qa_ustoz (TEACHER), qa_oquvchi (STUDENT), qa_admin (ADMIN). Parol kodda yo'q: QA_PASSWORD muhit o'zgaruvchisidan (server/.env). Takroriy ishga tushirish
  * xavfsiz: mavjud hisobning paroli yangilanadi, boshqa ma'lumotga tegilmaydi. Productionda ishlamaydi.
  *
  *   npx tsx prisma/seed/qa-classroom.ts           # yaratish / parolni yangilash
- *   npx tsx prisma/seed/qa-classroom.ts --remove  # ikkala hisobni va ularning sinf/savol/darslarini o'chirish
+ *   npx tsx prisma/seed/qa-classroom.ts --remove  # hamma QA hisoblarini va ularning sinf/savol/darslarini o'chirish
  */
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
@@ -13,6 +13,7 @@ import { hashPassword } from "../../src/auth/crypto.util";
 const USERS = [
   { username: "qa_ustoz", email: "qa_ustoz@example.test", firstName: "QA", lastName: "Ustoz", role: "TEACHER" as const },
   { username: "qa_oquvchi", email: "qa_oquvchi@example.test", firstName: "QA", lastName: "O'quvchi", role: "STUDENT" as const },
+  { username: "qa_admin", email: "qa_admin@example.test", firstName: "QA", lastName: "Admin", role: "ADMIN" as const },
 ];
 
 async function main() {

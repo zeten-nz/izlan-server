@@ -28,7 +28,8 @@ class OtpField extends EmailField {
   code!: string;
 }
 
-export class RegisterDto extends EmailField {
+/** Hisob maydonlari (rozilik belgisiz): admin ustoz qo'shganda shu ishlatiladi — rozilikni ustoz o'zi beradi. */
+export class AccountFieldsDto extends EmailField {
   @Transform(trim)
   @IsString({ message: 'Ism kiritilmagan' })
   @MinLength(2, { message: "Ism kamida 2 ta harf bo'lsin" })
@@ -62,6 +63,9 @@ export class RegisterDto extends EmailField {
   @IsString({ message: 'Parolni qayta kiriting' })
   confirmPassword!: string;
 
+}
+
+export class RegisterDto extends AccountFieldsDto {
   /** Ommaviy oferta va maxfiylik siyosatiga aniq rozilik (checkbox oldindan belgilanmaydi). Versiya: LEGAL_VERSION. */
   @Equals(true, { message: "Davom etish uchun ommaviy oferta va maxfiylik siyosatiga rozilik bering" })
   acceptTerms!: boolean;
